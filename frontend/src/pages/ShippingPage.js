@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Container,
   Paper,
   TextField,
+  MenuItem,
   Button,
   Typography,
   Box,
@@ -13,11 +14,13 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { saveShippingAddress } from '../store/slices/cartSlice';
+import API from '../utils/api';
 
-const steps = ['Shipping', 'Payment', 'Place Order'];
+const steps = ['Shipping', 'Review & Pay'];
 
 const ShippingPage = () => {
   const { shippingAddress } = useSelector((state) => state.cart);
+  const [addresses, setAddresses] = useState([]);
   const { userInfo } = useSelector((state) => state.auth);
   
   const [formData, setFormData] = useState({
@@ -30,6 +33,24 @@ const ShippingPage = () => {
 
   const dispatch = useDispatch();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!userInfo) return;
+    let active = true;
+    API.get('/profile').then(({ data }) => {
+      if (active) setAddresses((data.data.addresses || []).filter(address => address.type === 'shipping'));
+    }).catch(() => {
+      if (active) setAddresses([]);
+    });
+    return () => { active = false; };
+  }, [userInfo]);
+
+  function selectAddress(event) {
+    const address = addresses.find(item => item._id === event.target.value);
+    if (!address) return;
+    const { street, city, state, zipCode, country } = address;
+    setFormData({ street, city, state, zipCode, country });
+  }
 
   const handleChange = (e) => {
     setFormData({
@@ -48,7 +69,7 @@ const ShippingPage = () => {
     }
 
     dispatch(saveShippingAddress(formData));
-    navigate('/payment');
+    navigate('/placeorder');
   };
 
   return (
@@ -71,6 +92,17 @@ const ShippingPage = () => {
         </Typography>
 
         <Box component="form" onSubmit={handleSubmit}>
+          {addresses.length > 0 && (
+            <TextField select fullWidth label="Use a saved shipping address" defaultValue=""
+              onChange={selectAddress} margin="normal">
+              <MenuItem value="" disabled>Select an address</MenuItem>
+              {addresses.map(address => (
+                <MenuItem key={address._id} value={address._id}>
+                  {address.street}, {address.city} {address.isDefault && '(Default)'}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField
             required
             fullWidth

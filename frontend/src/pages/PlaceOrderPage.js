@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Container,
-  Paper,
   Button,
   Typography,
   Box,
@@ -18,170 +17,76 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { createOrder } from '../store/slices/orderSlice';
-import { createPaymentIntent } from '../store/slices/stripeSlice';
 import { clearCartLocal } from '../store/slices/cartSlice';
 import StripePayment from '../components/Payments/StripePayment';
 import no_img_avl from "../images/no_images.jpeg";
 
-const steps = ['Shipping', 'Payment', 'Place Order'];
+const steps = ['Shipping', 'Review & Pay'];
 
 const PlaceOrderPage = () => {
   const [showStripePayment, setShowStripePayment] = useState(false);
   const [createdOrder, setCreatedOrder] = useState(null);
   const [localError, setLocalError] = useState('');
 
-  const { cartItems, shippingAddress, paymentMethod } = useSelector((state) => state.cart);
+  const { cartItems, shippingAddress } = useSelector((state) => state.cart);
   const { userInfo } = useSelector((state) => state.auth);
-  const { order, loading, error, success } = useSelector((state) => state.order);
-  const { loading: stripeLoading } = useSelector((state) => state.stripe);
-
+  const { loading, error } = useSelector((state) => state.order);
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
-  // Calculate prices
-  const itemsPrice = cartItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
-  const taxPrice = itemsPrice * 0.08;
-  const shippingPrice = itemsPrice > 50 ? 0 : 10;
-  const totalPrice = itemsPrice + taxPrice + shippingPrice;
+  const subtotal = cartItems.reduce((sum, item) => sum + Math.round(item.price * 100) * item.quantity, 0);
+  const itemsPrice = createdOrder?.itemsPrice ?? subtotal / 100;
+  const taxPrice = createdOrder?.taxPrice ?? Math.round(subtotal * 0.08) / 100;
+  const shippingPrice = createdOrder?.shippingPrice ?? (subtotal > 5000 ? 0 : 10);
+  const totalPrice = createdOrder?.totalPrice ?? (itemsPrice + taxPrice + shippingPrice);
+  const checkoutStorageKey = 'pendingCheckout';
+  const reviewItems = createdOrder?.orderItems ?? cartItems;
 
-// Update the placeOrderHandler for non-Stripe payments
-const placeOrderHandler = async () => {
-  if (!userInfo) {
-    navigate('/login?redirect=placeorder');
-    return;
-  }
-
-  if (cartItems.length === 0) {
-    setLocalError('Your cart is empty');
-    navigate('/cart');
-    return;
-  }
-
-  if (!shippingAddress?.street) {
-    setLocalError('Please complete shipping information');
-    navigate('/shipping');
-    return;
-  }
-
-  if (!paymentMethod) {
-    setLocalError('Please select a payment method');
-    navigate('/payment');
-    return;
-  }
-
-  setLocalError('');
-  
-  const orderData = {
-    orderItems: cartItems.map(item => ({
-      name: item.name,
-      quantity: item.quantity,
-      price: item.price,
-      size: item.size,
-      color: item.color,
-      image: item.image,
-      product: item.product,
-    })),
-    shippingAddress,
-    paymentMethod,
-    itemsPrice,
-    taxPrice,
-    shippingPrice,
-    totalPrice,
-  };
-
-  try {
-    // Create order first
-    const result = await dispatch(createOrder(orderData)).unwrap();
-    
-    // The result should contain the order object
-    const newOrder = result.data || result;
-    setCreatedOrder(newOrder);
-    
-    // Check payment method and handle accordingly
-    if (paymentMethod === 'Credit Card' || paymentMethod === 'Apple Pay' || paymentMethod === 'Google Pay') {
-      // Create payment intent for Stripe
-      await dispatch(createPaymentIntent({
-        orderId: newOrder._id,
-        savePaymentMethod: false
-      })).unwrap();
-      
-      // Show Stripe payment modal
-      setShowStripePayment(true);
-    } else {
-      // For other payment methods, clear cart immediately
-      dispatch(clearCartLocal());
-      localStorage.removeItem('cartItems');
-      navigate(`/orderconfirmation/${newOrder._id}`);
-    }
-  } catch (error) {
-    console.error('Order creation error:', error);
-    setLocalError(error.message || 'Failed to create order. Please try again.');
-  }
-};
-
-// Update the useEffect that handles successful order creation
-useEffect(() => {
-  if (success && order && !showStripePayment && paymentMethod !== 'Credit Card') {
-    dispatch(clearCartLocal());
-    navigate(`/order/${order._id}`);
-  }
-}, [success, order, showStripePayment, paymentMethod, navigate, dispatch]);
-
-  // Redirect to login if not authenticated
   useEffect(() => {
-    if (!userInfo) {
-      navigate('/login?redirect=placeorder');
-      return;
-    }
+    if (!userInfo) navigate('/login?redirect=placeorder');
+    else if (!shippingAddress?.street) navigate('/shipping');
+  }, [userInfo, shippingAddress, navigate]);
 
-    if (cartItems.length === 0) {
-      navigate('/cart');
-      return;
-    }
-
-    if (!shippingAddress || !shippingAddress.street) {
-      navigate('/shipping');
-      return;
-    }
-
-    if (!paymentMethod) {
-      navigate('/payment');
-      return;
-    }
-  }, [userInfo, cartItems, shippingAddress, paymentMethod, navigate]);
-
-  // Handle successful order creation for non-Stripe payments
-  useEffect(() => {
-    if (success && order && !showStripePayment && paymentMethod !== 'Credit Card') {
-      dispatch(clearCartLocal());
-      navigate(`/order/${order._id}`);
-    }
-  }, [success, order, showStripePayment, paymentMethod, navigate, dispatch]);
-
-// Update the handlePaymentSuccess function
-const handlePaymentSuccess = (paidOrder) => {
-  console.log('✅ Payment successful for order:', paidOrder._id);
-  setShowStripePayment(false);
-  
-  // Clear cart from Redux
-  dispatch(clearCartLocal());
-  
-  // Clear cart from localStorage
-  localStorage.removeItem('cartItems');
-  
-  // Clear shipping address from localStorage (optional)
-  // localStorage.removeItem('shippingAddress');
-  
-  // Navigate to order confirmation page
-  navigate(`/orderconfirmation/${paidOrder._id}`);
-};
-
-
-  const handlePaymentClose = () => {
+  function handlePaymentSuccess(paidOrder) {
     setShowStripePayment(false);
-    // Optionally: you might want to delete the order if payment is cancelled
-    // or just let the user try again with the same order
-  };
+    sessionStorage.removeItem(checkoutStorageKey);
+    dispatch(clearCartLocal());
+    navigate(`/orderconfirmation/${paidOrder._id}`, { replace: true });
+  }
+
+  function handlePaymentCanceled(message) {
+    sessionStorage.removeItem(checkoutStorageKey);
+    setShowStripePayment(false);
+    setCreatedOrder(null);
+    setLocalError(message);
+  }
+
+  async function placeOrderHandler() {
+    setLocalError('');
+    const orderItems = cartItems.map(({ product, quantity, size, color }) => ({ product, quantity, size, color }));
+    const signature = JSON.stringify([userInfo._id || userInfo.id, orderItems, shippingAddress]);
+    try {
+      const previous = JSON.parse(sessionStorage.getItem(checkoutStorageKey));
+      const checkoutId = previous?.signature === signature
+        ? previous.checkoutId
+        : Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('');
+      sessionStorage.setItem(checkoutStorageKey, JSON.stringify({ signature, checkoutId }));
+
+      const { data } = await dispatch(createOrder({
+        checkoutId, orderItems, shippingAddress, paymentMethod: 'Credit Card',
+      })).unwrap();
+      if (data.isPaid) {
+        handlePaymentSuccess(data);
+      } else if (data.inventoryStatus === 'released') {
+        handlePaymentCanceled('This payment was canceled. Review your cart before trying again.');
+      } else {
+        setCreatedOrder(data);
+        setShowStripePayment(true);
+      }
+    } catch (err) {
+      setLocalError(typeof err === 'string' ? err : err.message || 'Could not start checkout.');
+    }
+  }
 
   if (cartItems.length === 0) {
     return (
@@ -202,7 +107,7 @@ const handlePaymentSuccess = (paidOrder) => {
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
-      <Stepper activeStep={2} sx={{ mb: 4 }}>
+      <Stepper activeStep={1} sx={{ mb: 4 }}>
         {steps.map((label) => (
           <Step key={label}>
             <StepLabel>{label}</StepLabel>
@@ -252,30 +157,13 @@ const handlePaymentSuccess = (paidOrder) => {
             </CardContent>
           </Card>
 
-          {/* Payment Method */}
-          <Card sx={{ mb: 3 }}>
-            <CardContent>
-              <Typography variant="h6" gutterBottom>
-                Payment Method
-              </Typography>
-              <Typography>{paymentMethod || 'No payment method selected'}</Typography>
-              <Button 
-                variant="text" 
-                onClick={() => navigate('/payment')}
-                sx={{ mt: 1 }}
-              >
-                Edit
-              </Button>
-            </CardContent>
-          </Card>
-
           {/* Order Items */}
           <Card>
             <CardContent>
               <Typography variant="h6" gutterBottom>
                 Order Items ({cartItems.length})
               </Typography>
-              {cartItems.map((item, index) => (
+              {reviewItems.map((item, index) => (
                 <Box key={`${item.product}-${item.size}-${item.color}`}>
                   <Box sx={{ display: 'flex', alignItems: 'center', py: 2 }}>
                     <img
@@ -307,7 +195,7 @@ const handlePaymentSuccess = (paidOrder) => {
                       {item.quantity} x ${item.price} = ${(item.quantity * item.price).toFixed(2)}
                     </Typography>
                   </Box>
-                  {index < cartItems.length - 1 && <Divider />}
+                  {index < reviewItems.length - 1 && <Divider />}
                 </Box>
               ))}
             </CardContent>
@@ -351,13 +239,13 @@ const handlePaymentSuccess = (paidOrder) => {
                 variant="contained"
                 size="large"
                 onClick={placeOrderHandler}
-                disabled={loading || stripeLoading || !shippingAddress?.street || !paymentMethod}
+                disabled={loading || !userInfo || !shippingAddress?.street}
                 sx={{ py: 1.5 }}
               >
-                {loading || stripeLoading ? (
+                {loading ? (
                   <CircularProgress size={24} color="inherit" />
                 ) : (
-                  `Place Order - $${totalPrice.toFixed(2)}`
+                  createdOrder ? 'Resume payment' : 'Continue to secure payment'
                 )}
               </Button>
 
@@ -383,7 +271,7 @@ const handlePaymentSuccess = (paidOrder) => {
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 Your payment information is encrypted and secure. 
-                {paymentMethod === 'Credit Card' && ' We use Stripe for secure payment processing.'}
+                 Stripe processes your payment.
               </Typography>
             </CardContent>
           </Card>
@@ -400,29 +288,9 @@ const handlePaymentSuccess = (paidOrder) => {
         </Grid>
       </Grid>
 
-      {/* Stripe Payment Dialog - only shown once */}
-      <StripePayment
-        open={showStripePayment}
-        onClose={handlePaymentClose}
-        order={createdOrder}
-        onSuccess={handlePaymentSuccess}
-      />
-
-      {/* Debug Info - Remove in production */}
-      {process.env.NODE_ENV === 'development' && (
-        <Box sx={{ mt: 4, p: 2, bgcolor: 'grey.100', borderRadius: 1 }}>
-          <Typography variant="h6" gutterBottom>
-            Debug Information
-          </Typography>
-          <Typography variant="body2">
-            Cart Items: {cartItems.length}<br />
-            Shipping Address: {shippingAddress ? 'Set' : 'Not Set'}<br />
-            Payment Method: {paymentMethod || 'Not Set'}<br />
-            User: {userInfo ? userInfo.name : 'Not Logged In'}<br />
-            Order Created: {createdOrder ? 'Yes' : 'No'}<br />
-            Stripe Payment Open: {showStripePayment ? 'Yes' : 'No'}
-          </Typography>
-        </Box>
+      {showStripePayment && (
+        <StripePayment order={createdOrder} onClose={() => setShowStripePayment(false)}
+          onSuccess={handlePaymentSuccess} onCanceled={handlePaymentCanceled} />
       )}
     </Container>
   );

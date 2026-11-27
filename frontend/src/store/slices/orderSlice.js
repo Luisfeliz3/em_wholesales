@@ -7,12 +7,8 @@ export const createOrder = createAsyncThunk(
   'order/createOrder',
   async (orderData, { rejectWithValue }) => {
     try {
-      console.log('📦 Creating order:', orderData);
-      
       const { data } = await API.post('/orders', orderData);
 
-      console.log('✅ Order created successfully:', data);
-      
       // Return the entire data object which contains { success, data, message }
       return data;
     } catch (error) {
@@ -38,23 +34,6 @@ export const getOrderDetails = createAsyncThunk(
       const errorMessage = error.response?.data?.message 
         || error.message 
         || 'Failed to fetch order details';
-      
-      return rejectWithValue(errorMessage);
-    }
-  }
-);
-
-// Pay order
-export const payOrder = createAsyncThunk(
-  'order/payOrder',
-  async ({ orderId, paymentResult }, { rejectWithValue }) => {
-    try {
-      const { data } = await API.put(`/orders/${orderId}/pay`, paymentResult);
-      return data;
-    } catch (error) {
-      const errorMessage = error.response?.data?.message 
-        || error.message 
-        || 'Failed to process payment';
       
       return rejectWithValue(errorMessage);
     }
@@ -183,27 +162,6 @@ const orderSlice = createSlice({
       .addCase(getOrderDetails.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
-      })
-      // Pay order
-      .addCase(payOrder.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-        state.paymentProcessing = true;
-      })
-      .addCase(payOrder.fulfilled, (state, action) => {
-        state.loading = false;
-        state.paymentProcessing = false;
-        if (action.payload && action.payload.data) {
-          state.order = action.payload.data;
-        } else {
-          state.order = action.payload;
-        }
-        state.success = true;
-      })
-      .addCase(payOrder.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-        state.paymentProcessing = false;
       })
       // Get user orders
       .addCase(getMyOrders.pending, (state) => {

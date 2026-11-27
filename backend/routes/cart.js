@@ -15,16 +15,18 @@ const enhanceCartItems = async (cartItems) => {
         const product = await Product.findById(item.product);
         if (!product) return null;
         
+        const variant = product.variants.find(option => option.name && option.name === item.size) || product.variants[0];
+        const inventory = Math.min(product.inventory, variant?.inventory ?? product.inventory);
         return {
           product: item.product,
           name: product.name,
-          price: Number(product.price),
+          price: Number(variant?.price ?? product.price),
           image: product.images?.[0]?.url || no_img_avl,
           quantity: Number(item.quantity),
           size: item.size,
           color: item.color,
-          inventory: Number(product.inventory) || 0,
-          inStock: product.inventory >= item.quantity
+          inventory,
+          inStock: inventory >= item.quantity
         };
       } catch (error) {
         console.error('Error enhancing cart item:', error);

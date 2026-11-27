@@ -14,6 +14,7 @@ const orderSchema = new mongoose.Schema({
     price: Number,
     size: String,
     color: String,
+    variantId: mongoose.Schema.Types.ObjectId,
     image: String,
     product: {
       type: mongoose.Schema.Types.ObjectId,
@@ -58,6 +59,7 @@ const orderSchema = new mongoose.Schema({
     type: Number,
     required: true
   },
+  inventoryStatus: { type: String, enum: ['pending', 'reserved', 'released'] },
   isPaid: {
     type: Boolean,
     default: false

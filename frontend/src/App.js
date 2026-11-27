@@ -2,7 +2,7 @@ import React from 'react';
 import { useEffect } from 'react';
 import { useDispatch } from 'react-redux';
 import { setCartItems } from './store/slices/cartSlice';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Navigate, Routes, Route } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { CssBaseline } from '@mui/material';
 import { Provider } from 'react-redux';
@@ -14,13 +14,10 @@ import HomePage from './pages/Home';
 import LoginPage from './pages/LoginPage';
 import ProductDetailPage from './pages/ProductDetailPage';
 import CartPage from './pages/CartPage';
-import CheckoutPage from './pages/CheckoutPage';
 import ShippingPage from './pages/ShippingPage';
-import PaymentPage from './pages/PaymentPage';
 import PlaceOrderPage from './pages/PlaceOrderPage';
 import ProfilePage from './pages/ProfilePage';
 import CartSync from './components/Cart/CartSync';
-import OrderSuccessPage from './pages/OrderSuccessPage';
 import AdminDashboard from './pages/AdminDashboard';
 import ProductsPage from './pages/ProductsPage';
 import { mergeDuplicateItems } from './store/slices/cartSlice';
@@ -75,16 +72,14 @@ function App() {
                 <Route path="/register" element={<RegisterPage />} />
                 <Route path="/product/:id" element={<ProductDetailPage />} />
                 <Route path="/cart" element={<CartPage />} />
-                <Route path="/checkout" element={<CheckoutPage />} />
+                <Route path="/checkout" element={<Navigate to="/shipping" replace />} />
                 <Route path="/shipping" element={<ShippingPage />} />
-                <Route path="/payment" element={<PaymentPage />} />
+                <Route path="/payment" element={<Navigate to="/placeorder" replace />} />
                 <Route path="/placeorder" element={<PlaceOrderPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
-                <Route path="/order/:orderId" element={<OrderSuccessPage />} />
-                <Route path="/order-success" element={<OrderSuccessPage />} />
                 <Route path="/admin" element={<AdminDashboard />} />
                 <Route path="/products" element={<ProductsPage />} />
-                <Route path="/order/:id" element={<OrderConfirmationPage />} />
+                <Route path="/order-success" element={<Navigate to="/orders" replace />} />
                 <Route path="/orders" element={<OrderHistoryPage />} />
                <Route path="/orderconfirmation/:id" element={<OrderConfirmationPage />} />
 

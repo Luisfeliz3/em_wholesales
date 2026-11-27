@@ -19,10 +19,9 @@ import {
   TableHead,
   TableRow,
 } from '@mui/material';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { getOrderDetails, resetOrderState } from '../store/slices/orderSlice';
-import { clearCartLocal } from '../store/slices/cartSlice';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import LocalShippingIcon from '@mui/icons-material/LocalShipping';
 import PaymentIcon from '@mui/icons-material/Payment';
@@ -31,24 +30,18 @@ import ShoppingBagIcon from '@mui/icons-material/ShoppingBag';
 import PrintIcon from '@mui/icons-material/Print';
 import no_image_avl from "../images/no_images.jpeg";
 
+import { confirmPayment } from '../store/slices/stripeSlice';
+import { clearCartLocal } from '../store/slices/cartSlice';
+
 const OrderConfirmationPage = () => {
   const { id } = useParams();
+  const [query] = useSearchParams();
+  const intentId = query.get('payment_intent');
   const dispatch = useDispatch();
   const navigate = useNavigate();
   
   const { order, loading, error } = useSelector((state) => state.order);
   const { userInfo } = useSelector((state) => state.auth);
-
- useEffect(() => {
-    // Clear cart when order confirmation page loads
-    console.log('Clearing cart on order confirmation page');
-    dispatch(clearCartLocal());
-    localStorage.removeItem('cartItems');
-    
-    // Optionally clear other stored data
-    // localStorage.removeItem('shippingAddress');
-    // localStorage.removeItem('paymentMethod');
-  }, [dispatch]);
 
   useEffect(() => {
     if (!userInfo) {
@@ -56,16 +49,25 @@ const OrderConfirmationPage = () => {
       return;
     }
     
-    if (id) {
-      console.log('Fetching order confirmation for ID:', id);
-      dispatch(getOrderDetails(id));
+    let active = true;
+    async function refreshOrder() {
+      if (intentId) {
+        const result = await dispatch(confirmPayment({ orderId: id, paymentIntentId: intentId }));
+        if (!active) return;
+        const pending = JSON.parse(sessionStorage.getItem('pendingCheckout'));
+        if (result.payload?.data?.isPaid && pending?.checkoutId === id) {
+          sessionStorage.removeItem('pendingCheckout');
+          dispatch(clearCartLocal());
+        }
+      }
+      if (active) dispatch(getOrderDetails(id));
     }
-
-    // Cleanup order state when component unmounts
+    refreshOrder();
     return () => {
+      active = false;
       dispatch(resetOrderState());
     };
-  }, [dispatch, id, userInfo, navigate]);
+  }, [dispatch, id, intentId, userInfo, navigate]);
 
   const handlePrint = () => {
     window.print();
@@ -99,7 +101,7 @@ const OrderConfirmationPage = () => {
     );
   }
 
-  if (!order) {
+  if (!order || order._id !== id) {
     return (
       <Container sx={{ py: 4 }}>
         <Alert severity="warning">
@@ -122,10 +124,10 @@ const OrderConfirmationPage = () => {
       <Paper sx={{ p: 4, mb: 4, textAlign: 'center', bgcolor: '#f0fdf4' }}>
         <CheckCircleIcon sx={{ fontSize: 64, color: '#22c55e', mb: 2 }} />
         <Typography variant="h4" gutterBottom color="success.main">
-          Thank You for Your Order!
+          {order.isPaid ? 'Thank you for your order!' : 'Order status'}
         </Typography>
         <Typography variant="h6" color="text.secondary" gutterBottom>
-          Your order has been placed successfully
+          {order.isPaid ? 'Your payment was received.' : order.inventoryStatus === 'released' ? 'Payment was canceled.' : 'Payment is awaiting confirmation.'}
         </Typography>
         <Typography variant="body1" color="text.secondary">
           Order #{order._id?.slice(-8)}
@@ -168,7 +170,7 @@ const OrderConfirmationPage = () => {
                 <Typography variant="h6">Payment Status</Typography>
               </Box>
               <Chip
-                label={order.isPaid ? 'Paid ✓' : 'Pending'}
+                label={order.isPaid ? 'Paid' : order.inventoryStatus === 'released' ? 'Canceled' : 'Pending'}
                 color={order.isPaid ? 'success' : 'warning'}
                 sx={{ mb: 1 }}
               />

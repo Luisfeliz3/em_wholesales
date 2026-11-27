@@ -10,32 +10,35 @@ const fileURLToPath =  require("url");
 
  
 
-// Load environment variables
-if (process.env.NODE_ENV !== 'production') {
-  dotenv.config();
-}
-
-connectDB();
+// Resolve the backend environment file independently of the launch directory.
+dotenv.config({ path: path.join(__dirname, '.env') });
 
 // CORS configuration for production
 const corsOptions = {
   origin: [
-    'http://localhost:3000/api',
-     'http://localhost:3001',
-    'https://em-wholesales.onrender.com/',
-    'http://em-wholesales-frontend.s3-website-us-east-1.amazonaws.com/',
-    'http://98.84.104.122/:3000/api',
-     // Your frontend Render URL
-    process.env.CLIENT_URL
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:4000',
+    // 'http://localhost:3001',
+    'https://em-wholesales.onrender.com',
+    'http://em-wholesales-frontend.s3-website-us-east-1.amazonaws.com',
+    process.env.CORS_ORIGIN
   ].filter(Boolean),
   credentials: true,
-  methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 };
 
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
-
+const stripeRoutes = require('./routes/stripe');
+// Stripe webhook needs raw body - must come before express.json()
+app.use('/api/stripe', (req, res, next) => {
+  if (req.method === 'POST' && req.path === '/webhook') {
+    return stripeRoutes(req, res, next);
+  }
+  next();
+});
 
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
@@ -49,8 +52,7 @@ app.use(logger("dev"));
 
 
  
-// Stripe webhook needs raw body - must come before express.json()
-app.use('/api/stripe/webhook', express.raw({type: 'application/json'}), require('./routes/stripe'));
+
 
 
 
@@ -63,7 +65,6 @@ const profileRoutes = require('./routes/profile');
 // const uploadRoutes = require('./routes/upload');
 const cartRoutes = require('./routes/cart');
 const adminProductRoutes = require('./routes/admin/products');
-const stripeRoutes = require('./routes/stripe');
 // Add this with your other route imports
 const uploadRoutes = require('./routes/admin/upload');
 
@@ -88,9 +89,10 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 
 // Health check route
 app.get('/api/health', (req, res) => {
-  res.status(200).json({ 
-    success: true,
-    message: 'Server is running!', 
+  const databaseConnected = mongoose.connection.readyState === 1;
+  res.status(databaseConnected ? 200 : 503).json({
+    success: databaseConnected,
+    database: databaseConnected ? 'connected' : 'unavailable',
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV
   });
@@ -105,15 +107,15 @@ app.use('/api/*', (req, res) => {
 });
 
 // Serve static files in production
-if (process.env.NODE_ENV === 'production') {
-  // Serve static files from the React build
-  app.use(express.static(path.join(__dirname, '../frontend/build')));
+// if (process.env.NODE_ENV === 'production') {
+//   // Serve static files from the React build
+//   app.use(express.static(path.join(__dirname, '../frontend/build')));
  
-  // Handle React routing, return all requests to React app
-  app.get('*', (req, res) => {
-    res.sendFile(path.join(__dirname, '../frontend/build', 'index.html'));
-  });
-}
+//   // Handle React routing, return all requests to React app
+//   app.get('*', (req, res) => {
+//     res.sendFile(path.join(__dirname, '../frontend/build', 'index.html'));
+//   });
+// }
 
 
 
@@ -127,7 +129,7 @@ app.use((err, req, res, next) => {
   });
 });
 
-const PORT = process.env.PORT ;
+const PORT = process.env.PORT || 4000;
 
 // Add this to your server.js temporarily
 app.get('/api/test-upload', (req, res) => {
@@ -141,8 +143,10 @@ console.log('GCS Key File:', process.env.GOOGLE_CLOUD_KEY_FILE);
 // Check that the key is loading properly - add this console log temporarily
 console.log('Stripe PK exists:', !!process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY);
 console.log('Stripe PK starts with pk_:', process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY?.startsWith('pk_'));
-app.listen(PORT, () => {
-  console.log(`🚀 Server is running on port ${PORT}`);
-  console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);
-  console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
+connectDB().then(() => {
+  app.listen(PORT, () => {
+    console.log(`🚀 Server is running on port ${PORT}`);
+    console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);
+    console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
+  });
 });

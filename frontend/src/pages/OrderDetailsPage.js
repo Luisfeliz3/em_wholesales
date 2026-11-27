@@ -288,7 +288,7 @@ const OrderDetailsPage = () => {
                       Payment Status
                     </Typography>
                     <Chip
-                      label={order.isPaid ? 'Paid' : 'Pending'}
+                      label={order.isPaid ? 'Paid' : order.inventoryStatus === 'released' ? 'Canceled' : 'Pending'}
                       color={order.isPaid ? 'success' : 'warning'}
                       size="small"
                     />

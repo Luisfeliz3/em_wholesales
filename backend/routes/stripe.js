@@ -2,333 +2,69 @@
 const express = require('express');
 const stripe = require('../config/stripe');
 const Order = require('../models/Order');
-const Product = require('../models/Product');
+const { settlePayment } = require('../services/checkout');
 const User = require('../models/User');
 const auth = require('../middleware/auth');
 const router = express.Router();
 
-// @desc    Create Stripe payment intent with support for multiple payment methods
-// @route   POST /api/stripe/create-payment-intent
-// @access  Private
 router.post('/create-payment-intent', auth, async (req, res) => {
   try {
-    const { orderId, savePaymentMethod = false } = req.body;
-
-    console.log('🔗 Creating payment intent for order:', orderId);
-
-    const order = await Order.findById(orderId).populate('user');
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found'
-      });
+    const order = await Order.findOne({ _id: req.body.orderId, user: req.user._id }).populate('user');
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
+    if (order.isPaid || order.inventoryStatus === 'released' || !order.inventoryStatus) {
+      return res.status(409).json({ success: false, message: 'This order can no longer be paid. Return to your cart to start again.' });
     }
 
-    // Verify order belongs to user
-    if (order.user._id.toString() !== req.user._id.toString()) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to pay for this order'
-      });
+    let intent;
+    if (order.stripePaymentIntentId) {
+      intent = await stripe.paymentIntents.retrieve(order.stripePaymentIntentId);
+    } else {
+      let customerId = order.user.stripeCustomerId;
+      if (!customerId) {
+        const userId = String(order.user._id);
+        const customer = await stripe.customers.create({
+          metadata: { userId },
+        }, { idempotencyKey: `checkout-customer-${userId}` });
+        customerId = customer.id;
+        await User.updateOne({ _id: order.user._id, stripeCustomerId: order.user.stripeCustomerId ?? null }, {
+          stripeCustomerId: customerId,
+        });
+        customerId = (await User.findById(order.user._id)).stripeCustomerId;
+      }
+
+      intent = await stripe.paymentIntents.create({
+        amount: Math.round(order.totalPrice * 100),
+        currency: 'usd',
+        customer: customerId,
+        payment_method_types: ['card'],
+        capture_method: 'manual',
+        metadata: { orderId: String(order._id), userId: String(order.user._id) },
+        description: `Order #${String(order._id).slice(-8)}`,
+      }, { idempotencyKey: `checkout-intent-${order._id}` });
+      await Order.updateOne({ _id: order._id }, { stripePaymentIntentId: intent.id });
     }
 
-    // Check if order is already paid
-    if (order.isPaid) {
-      return res.status(400).json({
-        success: false,
-        message: 'Order is already paid'
-      });
-    }
-
-    // Create or retrieve Stripe customer
-    let customerId = order.user.stripeCustomerId;
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: order.user.email,
-        name: order.user.name,
-        metadata: {
-          userId: order.user._id.toString()
-        }
-      });
-      customerId = customer.id;
-
-      // Save Stripe customer ID to user
-      await User.findByIdAndUpdate(order.user._id, {
-        stripeCustomerId: customerId
-      });
-    }
-
-    // Enable multiple payment methods
-    const paymentMethodTypes = ['card'];
-    
-    // Add Apple Pay and Google Pay if enabled in Stripe dashboard
-    // These are automatically handled by Stripe's payment element
-    
-    // Add ACH (bank account) for US customers
-    if (order.user.country === 'US' || !order.user.country) {
-      paymentMethodTypes.push('us_bank_account');
-    }
-
-    // Create payment intent with automatic payment methods
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: Math.round(order.totalPrice * 100), // Convert to cents
-      currency: 'usd',
-      customer: customerId,
-      automatic_payment_methods: {
-        enabled: true,
-        allow_redirects: 'never',
-      },
-      metadata: {
-        orderId: order._id.toString(),
-        userId: order.user._id.toString()
-      },
-      setup_future_usage: savePaymentMethod ? 'off_session' : undefined,
-      description: `Order #${order._id.toString().slice(-8)}`,
-      shipping: {
-        name: order.user.name,
-        address: {
-          line1: order.shippingAddress.street,
-          city: order.shippingAddress.city,
-          state: order.shippingAddress.state,
-          postal_code: order.shippingAddress.zipCode,
-          country: order.shippingAddress.country || 'US',
-        },
-      },
-    });
-
-    // Update order with Stripe payment intent ID
-    order.stripePaymentIntentId = paymentIntent.id;
-    await order.save();
-
-    console.log('✅ Payment intent created:', paymentIntent.id);
-
-    res.json({
-      success: true,
-      clientSecret: paymentIntent.client_secret,
-      paymentIntentId: paymentIntent.id,
-      publishableKey: process.env.STRIPE_PUBLISHABLE_KEY
-    });
+    res.json({ success: true, clientSecret: intent.client_secret, paymentIntentId: intent.id });
   } catch (error) {
-    console.error('❌ Create payment intent error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error creating payment intent: ' + error.message
-    });
+    console.error('Create payment intent:', error);
+    res.status(500).json({ success: false, message: 'Could not prepare payment. Please try again.' });
   }
 });
 
-// Add this to your backend/routes/stripe.js
-
-// @desc    Create payment intent with saved payment method
-// @route   POST /api/stripe/create-payment-intent-saved
-// @access  Private
-router.post('/create-payment-intent-saved', auth, async (req, res) => {
-  try {
-    const { orderId, paymentMethodId } = req.body;
-
-    const order = await Order.findById(orderId).populate('user');
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found'
-      });
-    }
-
-    // Get or create customer
-    let customerId = order.user.stripeCustomerId;
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: order.user.email,
-        name: order.user.name,
-        metadata: {
-          userId: order.user._id.toString()
-        }
-      });
-      customerId = customer.id;
-      
-      await User.findByIdAndUpdate(order.user._id, {
-        stripeCustomerId: customerId
-      });
-    }
-
-    // Create and confirm payment intent with saved payment method
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: Math.round(order.totalPrice * 100),
-      currency: 'usd',
-      customer: customerId,
-      payment_method: paymentMethodId,
-      off_session: true,
-      confirm: true,
-      metadata: {
-        orderId: order._id.toString(),
-        userId: order.user._id.toString()
-      },
-    });
-
-    if (paymentIntent.status === 'succeeded') {
-      // Update order as paid
-      order.isPaid = true;
-      order.paidAt = Date.now();
-      order.paymentResult = {
-        id: paymentIntent.id,
-        status: paymentIntent.status,
-        update_time: new Date().toISOString(),
-      };
-      order.stripePaymentMethod = paymentMethodId;
-      await order.save();
-    }
-
-    res.json({
-      success: true,
-      paymentIntent,
-      order
-    });
-  } catch (error) {
-    console.error('Error creating saved payment intent:', error);
-    res.status(500).json({
-      success: false,
-      message: error.message
-    });
-  }
-});
-
-// @desc    Create payment intent for saved payment method
-// @route   POST /api/stripe/create-payment-intent-saved
-// @access  Private
-router.post('/create-payment-intent-saved', auth, async (req, res) => {
-  try {
-    const { orderId, paymentMethodId } = req.body;
-    
-    console.log('Processing saved card payment for order:', orderId);
-    console.log('Payment method ID:', paymentMethodId);
-
-    const order = await Order.findById(orderId).populate('user');
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found'
-      });
-    }
-
-    // Get or create customer
-    let customerId = order.user.stripeCustomerId;
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: order.user.email,
-        name: order.user.name,
-        metadata: {
-          userId: order.user._id.toString()
-        }
-      });
-      customerId = customer.id;
-      
-      await User.findByIdAndUpdate(order.user._id, {
-        stripeCustomerId: customerId
-      });
-    }
-
-// Create and confirm payment intent with saved payment method
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: Math.round(order.totalPrice * 100),
-      currency: 'usd',
-      customer: customerId,
-      payment_method: paymentMethodId,
-      off_session: true,
-      confirm: true,
-      metadata: {
-        orderId: order._id.toString(),
-        userId: order.user._id.toString()
-      },
-    });
-
-    console.log('Payment intent status:', paymentIntent.status);
-
-    if (paymentIntent.status === 'succeeded') {
-      // Update order as paid
-      order.isPaid = true;
-      order.paidAt = Date.now();
-      order.paymentResult = {
-        id: paymentIntent.id,
-        status: paymentIntent.status,
-        update_time: new Date().toISOString(),
-      };
-      order.stripePaymentMethod = paymentMethodId;
-      await order.save();
-      
-      console.log('Order updated successfully:', order._id);
-    }
-
-    res.json({
-      success: true,
-      paymentIntent,
-      order
-    });
-  } catch (error) {
-    console.error('Error creating saved payment intent:', error);
-    res.status(500).json({
-      success: false,
-      message: error.message
-    });
-  }
-});
-
-// @desc    Confirm payment and update order
-// @route   POST /api/stripe/confirm-payment
-// @access  Private
 router.post('/confirm-payment', auth, async (req, res) => {
   try {
     const { orderId, paymentIntentId } = req.body;
-
-    console.log('✅ Confirming payment for order:', orderId);
-
-    const order = await Order.findById(orderId);
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found'
-      });
+    const order = await Order.findOne({ _id: orderId, user: req.user._id });
+    if (!order || !paymentIntentId || order.stripePaymentIntentId !== paymentIntentId) {
+      return res.status(404).json({ success: false, message: 'Payment not found for this order.' });
     }
 
-    // Verify payment intent
-    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
-
-    if (paymentIntent.status !== 'succeeded') {
-      return res.status(400).json({
-        success: false,
-        message: `Payment not completed. Status: ${paymentIntent.status}`
-      });
-    }
-
-    // Update order as paid
-    order.isPaid = true;
-    order.paidAt = Date.now();
-    order.paymentResult = {
-      id: paymentIntent.id,
-      status: paymentIntent.status,
-      update_time: new Date().toISOString(),
-      email_address: paymentIntent.receipt_email,
-    };
-    order.stripePaymentMethod = paymentIntent.payment_method;
-
-    await order.save();
-
-    console.log('✅ Payment confirmed for order:', orderId);
-
-    res.json({
-      success: true,
-      data: order,
-      message: 'Payment confirmed successfully'
-    });
+    const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    const updatedOrder = await settlePayment(order, intent);
+    res.json({ success: true, data: updatedOrder });
   } catch (error) {
-    console.error('❌ Confirm payment error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error confirming payment: ' + error.message
-    });
+    console.error('Confirm payment:', error);
+    res.status(500).json({ success: false, message: 'Could not verify payment. Check your order status before trying again.' });
   }
 });
 
@@ -391,14 +127,19 @@ router.post('/create-setup-intent', auth, async (req, res) => {
 // @access  Private
 router.get('/payment-methods', auth, async (req, res) => {
   try {
+    console.log('🔍 Fetching payment methods for user:', req.user._id);
+
     const user = await User.findById(req.user._id);
 
     if (!user || !user.stripeCustomerId) {
+      console.log('⚠️ No Stripe customer ID found');
       return res.json({
         success: true,
         data: []
       });
     }
+
+    console.log('👤 Stripe customer ID:', user.stripeCustomerId);
 
     // Get cards
     const cards = await stripe.paymentMethods.list({
@@ -430,6 +171,8 @@ router.get('/payment-methods', auth, async (req, res) => {
       } : null,
       isDefault: pm.id === user.defaultPaymentMethodId
     }));
+
+    console.log(`✅ Found ${formattedPaymentMethods.length} payment methods`);
 
     res.json({
       success: true,
@@ -489,6 +232,33 @@ router.post('/set-default-payment-method', auth, async (req, res) => {
   }
 });
 
+// @desc    Diagnostic endpoint to check Stripe configuration
+// @route   GET /api/stripe/diagnostic
+// @access  Private
+router.get('/diagnostic', auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+
+    res.json({
+      success: true,
+      diagnostics: {
+        userHasStripeCustomer: !!user?.stripeCustomerId,
+        stripeCustomerId: user?.stripeCustomerId || null,
+        stripeSecretKeyExists: !!process.env.STRIPE_SECRET_KEY,
+        stripePublishableKeyExists: !!process.env.STRIPE_PUBLISHABLE_KEY,
+        stripeSecretKeyPrefix: process.env.STRIPE_SECRET_KEY?.substring(0, 7),
+        nodeEnv: process.env.NODE_ENV,
+        apiVersion: '2023-10-16'
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
 // @desc    Handle Stripe webhooks
 // @route   POST /api/stripe/webhook
 // @access  Public (Stripe calls this)
@@ -503,63 +273,21 @@ router.post('/webhook', express.raw({type: 'application/json'}), async (req, res
     return res.status(400).send(`Webhook Error: ${err.message}`);
   }
 
-  console.log('🔔 Webhook received:', event.type);
-
-  // Handle the event
-  switch (event.type) {
-    case 'payment_intent.succeeded':
-      const paymentIntent = event.data.object;
-      await handlePaymentIntentSucceeded(paymentIntent);
-      break;
-    case 'payment_intent.payment_failed':
-      const failedPaymentIntent = event.data.object;
-      await handlePaymentIntentFailed(failedPaymentIntent);
-      break;
-    case 'payment_method.attached':
-      const paymentMethod = event.data.object;
-      console.log('Payment method attached:', paymentMethod.id);
-      break;
-    default:
-      console.log(`Unhandled event type: ${event.type}`);
-  }
-
-  res.json({received: true});
-});
-
-// Webhook handlers
-const handlePaymentIntentSucceeded = async (paymentIntent) => {
+  const intent = event.data.object;
   try {
-    const orderId = paymentIntent.metadata.orderId;
-    
-    if (orderId) {
-      const order = await Order.findById(orderId);
-      
-      if (order && !order.isPaid) {
-        order.isPaid = true;
-        order.paidAt = new Date();
-        order.paymentResult = {
-          id: paymentIntent.id,
-          status: paymentIntent.status,
-          update_time: new Date().toISOString(),
-          email_address: paymentIntent.receipt_email,
-        };
-        
-        await order.save();
-        console.log(`✅ Order ${orderId} marked as paid via webhook`);
+    if (['payment_intent.amount_capturable_updated', 'payment_intent.succeeded', 'payment_intent.canceled'].includes(event.type)
+        && intent.metadata?.orderId) {
+      const order = await Order.findById(intent.metadata.orderId);
+      if (order) {
+        // Webhook delivery can arrive out of order. Settle the current Stripe state.
+        await settlePayment(order, await stripe.paymentIntents.retrieve(intent.id));
       }
     }
+    res.json({ received: true });
   } catch (error) {
-    console.error('❌ Error handling payment_intent.succeeded:', error);
+    console.error('Stripe webhook settlement:', error);
+    res.sendStatus(500);
   }
-};
-
-const handlePaymentIntentFailed = async (paymentIntent) => {
-  try {
-    const orderId = paymentIntent.metadata.orderId;
-    console.error(`❌ Payment failed for order ${orderId}:`, paymentIntent.last_payment_error?.message);
-  } catch (error) {
-    console.error('❌ Error handling payment_intent.failed:', error);
-  }
-};
+});
 
 module.exports = router;

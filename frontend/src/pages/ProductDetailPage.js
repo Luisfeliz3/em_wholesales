@@ -67,7 +67,8 @@ const getImageUrl = (image) => {
       price: selectedVariant ? selectedVariant.price : product.price,
       // image: product.images[0]?.url || defaultProductImg,
       image: product.images[0]?.url,
-      variant: selectedVariant ? selectedVariant.name : 'Standard',
+      size: selectedVariant?.name || 'N/A',
+      color: 'N/A',
       quantity: quantity,
     }));
 

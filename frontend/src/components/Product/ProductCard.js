@@ -57,7 +57,8 @@ const ProductCard = ({ product }) => {
       name: product.name,
       price: defaultVariant ? defaultVariant.price : product.price,
       image: getImageUrl(),
-      variant: defaultVariant ? defaultVariant.name : 'Standard',
+      size: defaultVariant?.name || 'N/A',
+      color: 'N/A',
       quantity: 1,
     }));
   };

@@ -119,7 +119,7 @@ const OrderRow = ({ order, isExpanded, onToggle }) => {
         <TableCell>
           <Box sx={{ display: 'flex', gap: 0.5, flexDirection: 'column' }}>
             <Chip
-              label={order.isPaid ? 'Paid' : 'Pending'}
+              label={order.isPaid ? 'Paid' : order.inventoryStatus === 'released' ? 'Canceled' : 'Pending'}
               color={order.isPaid ? 'success' : 'warning'}
               size="small"
               icon={order.isPaid ? <CheckCircle /> : <Pending />}
@@ -210,7 +210,7 @@ const OrderCard = ({ order }) => {
             </Typography>
           </Box>
           <Chip
-            label={order.isPaid ? 'Paid' : 'Pending'}
+            label={order.isPaid ? 'Paid' : order.inventoryStatus === 'released' ? 'Canceled' : 'Pending'}
             color={order.isPaid ? 'success' : 'warning'}
             size="small"
           />
@@ -230,7 +230,7 @@ const OrderCard = ({ order }) => {
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1 }}>
           <Payment fontSize="small" color={order.isPaid ? 'success' : 'warning'} />
           <Typography variant="caption">
-            {order.isPaid ? `Paid on ${new Date(order.paidAt).toLocaleDateString()}` : 'Payment pending'}
+            {order.isPaid ? `Paid on ${new Date(order.paidAt).toLocaleDateString()}` : order.inventoryStatus === 'released' ? 'Payment canceled' : 'Payment pending'}
           </Typography>
         </Box>
 

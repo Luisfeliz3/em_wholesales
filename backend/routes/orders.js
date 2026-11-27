@@ -5,6 +5,8 @@ const Product = require('../models/Product');
 const User = require('../models/User');
 const auth = require('../middleware/auth');
 const router = express.Router();
+const mongoose = require('mongoose');
+const { orderQuantities } = require('../services/checkout');
 
 // IMPORTANT: Specific routes MUST come before parameterized routes
 // Order: /myorders, / (admin), then /:id, etc.
@@ -119,81 +121,72 @@ router.get('/:id', auth, async (req, res) => {
 // @access  Private
 router.post('/', auth, async (req, res) => {
   try {
-    console.log('📦 Creating new order for user:', req.user._id);
-    console.log('🛒 Order items:', req.body.orderItems);
-
-    const {
-      orderItems,
-      shippingAddress,
-      paymentMethod,
-      itemsPrice,
-      taxPrice,
-      shippingPrice,
-      totalPrice,
-    } = req.body;
-
-    // Validation
-    if (!orderItems || orderItems.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'No order items'
-      });
+    const { checkoutId, orderItems, shippingAddress, paymentMethod } = req.body;
+    const fields = ['street', 'city', 'state', 'zipCode', 'country'];
+    if ((checkoutId !== undefined && (typeof checkoutId !== 'string' || !/^[a-f0-9]{24}$/.test(checkoutId))) ||
+        !Array.isArray(orderItems) || !orderItems.length ||
+        !orderItems.every(item => item && mongoose.isValidObjectId(item.product) &&
+          Number.isSafeInteger(item.quantity) && item.quantity > 0) ||
+        !fields.every(field => typeof shippingAddress?.[field] === 'string' && shippingAddress[field].trim()) ||
+        !['Credit Card', 'Apple Pay', 'Google Pay'].includes(paymentMethod)) {
+      return res.status(400).json({ success: false, message: 'Check your cart, shipping address, and payment method.' });
     }
 
-    if (!shippingAddress || !paymentMethod) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide shipping address and payment method'
-      });
+    if (checkoutId) {
+      const previous = await Order.findOne({ _id: checkoutId, user: req.user._id });
+      if (previous) return res.json({ success: true, data: previous });
     }
 
-    // Verify products exist and check inventory
-    for (let item of orderItems) {
-      const product = await Product.findById(item.product);
-      
-      if (!product) {
-        return res.status(400).json({
-          success: false,
-          message: `Product not found: ${item.name}`
-        });
-      }
-
-      if (product.inventory < item.quantity) {
-        return res.status(400).json({
-          success: false,
-          message: `Not enough inventory for ${item.name}. Available: ${product.inventory}`
-        });
+    const quantities = orderQuantities(orderItems);
+    const products = await Product.find({ _id: { $in: [...quantities.keys()] }, isActive: { $ne: false } });
+    const byId = new Map(products.map(product => [String(product._id), product]));
+    for (const [id, quantity] of quantities) {
+      const product = byId.get(id);
+      if (!product || product.inventory < quantity) {
+        return res.status(409).json({ success: false, message: `${product?.name || 'An item'} is unavailable in the requested quantity.` });
       }
     }
 
-    // Create order
-    const order = new Order({
+    const quotedItems = orderItems.map(item => {
+      const product = byId.get(String(item.product));
+      const variant = product.variants.find(option => option.name && option.name === item.size) || product.variants[0];
+      const price = variant?.price ?? product.price;
+      return {
+        product: product._id,
+        name: product.name,
+        image: product.images[0]?.url,
+        quantity: item.quantity,
+        size: item.size,
+        variantId: variant?._id,
+        color: item.color,
+        price: Math.round(price * 100) / 100,
+      };
+    });
+    const variantQuantities = orderQuantities(quotedItems.filter(item => item.variantId), item => item.variantId);
+    if (products.some(product => product.variants.some(variant =>
+      (variantQuantities.get(String(variant._id)) || 0) > (variant.inventory ?? product.inventory)))) {
+      return res.status(409).json({ success: false, message: 'A product option is unavailable in the requested quantity.' });
+    }
+    if (quotedItems.some(item => !Number.isFinite(item.price) || item.price < 0)) {
+      return res.status(409).json({ success: false, message: 'An item has no valid price. Please contact the store.' });
+    }
+
+    const subtotal = quotedItems.reduce((sum, item) => sum + Math.round(item.price * 100) * item.quantity, 0);
+    const tax = Math.round(subtotal * 0.08);
+    const shipping = subtotal > 5000 ? 0 : 1000;
+    const createdOrder = await Order.create({
+      ...(checkoutId && { _id: checkoutId }),
       user: req.user._id,
-      orderItems: orderItems.map(item => ({
-        ...item,
-        product: item.product
-      })),
-      shippingAddress,
+      orderItems: quotedItems,
+      shippingAddress: Object.fromEntries(fields.map(field => [field, shippingAddress[field].trim()])),
       paymentMethod,
-      itemsPrice,
-      taxPrice,
-      shippingPrice,
-      totalPrice,
+      itemsPrice: subtotal / 100,
+      taxPrice: tax / 100,
+      shippingPrice: shipping / 100,
+      totalPrice: (subtotal + tax + shipping) / 100,
+      inventoryStatus: 'pending',
     });
 
-    const createdOrder = await order.save();
-    
-    // Update product inventory
-    for (let item of orderItems) {
-      await Product.findByIdAndUpdate(
-        item.product,
-        { $inc: { inventory: -item.quantity } }
-      );
-    }
-
-    console.log('✅ Order created successfully:', createdOrder._id);
-    
-    // Populate the created order
     const populatedOrder = await Order.findById(createdOrder._id)
       .populate('user', 'name email')
       .populate('orderItems.product', 'name images');
@@ -204,57 +197,14 @@ router.post('/', auth, async (req, res) => {
       message: 'Order created successfully'
     });
   } catch (error) {
-    console.error('❌ Order creation error:', error);
+    if (error.code === 11000 && req.body.checkoutId) {
+      const previous = await Order.findOne({ _id: req.body.checkoutId, user: req.user._id });
+      if (previous) return res.json({ success: true, data: previous });
+    }
+    console.error('Order creation error:', error);
     res.status(500).json({
       success: false,
       message: 'Error creating order: ' + error.message
-    });
-  }
-});
-
-// @desc    Update order to paid
-// @route   PUT /api/orders/:id/pay
-// @access  Private
-router.put('/:id/pay', auth, async (req, res) => {
-  try {
-    const order = await Order.findById(req.params.id);
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found'
-      });
-    }
-
-    // Check if user owns the order
-    if (order.user.toString() !== req.user._id.toString()) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to update this order'
-      });
-    }
-
-    order.isPaid = true;
-    order.paidAt = Date.now();
-    order.paymentResult = {
-      id: req.body.id,
-      status: req.body.status,
-      update_time: req.body.update_time,
-      email_address: req.body.email_address,
-    };
-
-    const updatedOrder = await order.save();
-
-    res.json({
-      success: true,
-      data: updatedOrder,
-      message: 'Order paid successfully'
-    });
-  } catch (error) {
-    console.error('Update order to paid error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error updating order payment status'
     });
   }
 });
