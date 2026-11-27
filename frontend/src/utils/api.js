@@ -2,18 +2,20 @@ import axios from 'axios';
 
 // Determine API base URL based on environment
 const getBaseURL = () => {
-  // In production, use relative URL (same domain)
+  // ALWAYS use the environment variable in production
+  // This fixes the issue where production was using '/api' (calling itself)
   if (process.env.NODE_ENV === 'production') {
-    return '/api';
+    // Use the environment variable or fall back to EC2 backend
+    return process.env.REACT_APP_API_URL || 'http://98.84.104.122:4000/api';
   }
   // In development, use the backend server
-  return process.env.REACT_APP_API_URL || 'http://localhost:3000/api';
+  return process.env.REACT_APP_API_URL || 'http://localhost:4000/api';
 };
 
 // Create axios instance
 const API = axios.create({
   baseURL: getBaseURL(),
-  timeout: 10000,
+  timeout: 30000, // Increased timeout for slower connections
   headers: {
     'Content-Type': 'application/json',
   },
@@ -51,5 +53,9 @@ API.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+// Add this for debugging (remove after confirming it works)
+console.log('🔧 API Base URL:', getBaseURL());
+console.log('🔧 Environment:', process.env.NODE_ENV);
 
 export default API;

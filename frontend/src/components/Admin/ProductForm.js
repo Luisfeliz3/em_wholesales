@@ -135,14 +135,14 @@ const ProductForm = ({ open, onClose, onSuccess, product }) => {
     }
   });
 
-  const handleFeaturedToggle = (e) => {
-  const checked = e.target.checked;
-  console.log('Featured toggled to:', checked);
-  setFormData(prev => ({
-    ...prev,
-    featured: checked
-  }));
-};
+//   const handleFeaturedToggle = (e) => {
+//   const checked = e.target.checked;
+//   console.log('Featured toggled to:', checked);
+//   setFormData(prev => ({
+//     ...prev,
+//     featured: checked
+//   }));
+// };
 
 useEffect(() => {
   if (product && open) {

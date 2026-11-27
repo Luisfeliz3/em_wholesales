@@ -222,3 +222,17 @@ This project is licensed under the MIT License.
 
 🔥 *Built with the MERN stack*
 # em_wholesales
+
+
+# EC@ AWS INSTANCE COMMANDS TO START. BACKEND
+
+cd ~/em_wholesales/backend
+pm2 stop em-wholesales-api
+pm2 delete em-wholesales-api
+pm2 start server.js --name em-wholesales-api
+pm2 save
+pm2 logs em-wholesales-api --lines 30
+
+# Write File to ECZ Command
+cat > filename << 'EOF'
+EOF
