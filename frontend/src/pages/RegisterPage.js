@@ -14,6 +14,8 @@ import { Link as RouterLink, useNavigate, useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { register, clearError } from '../store/slices/authSlice';
 
+import authRedirect from '../utils/authRedirect';
+
 const RegisterPage = () => {
   const [formData, setFormData] = useState({
     name: '',
@@ -28,11 +30,11 @@ const RegisterPage = () => {
 
   const { loading, error, userInfo } = useSelector((state) => state.auth);
 
-  const redirect = location.search ? location.search.split('=')[1] : '/';
+  const redirect = authRedirect(location.search);
 
   useEffect(() => {
     if (userInfo) {
-      navigate(redirect);
+      navigate(redirect, { replace: true });
     }
   }, [userInfo, redirect, navigate]);
 
@@ -150,7 +152,7 @@ const RegisterPage = () => {
               Already have an account?{' '}
               <Link
                 component={RouterLink}
-                to={redirect ? `/login?redirect=${redirect}` : '/login'}
+                to={redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : '/login'}
                 sx={{ 
                   color: '#FF6B35', 
                   textDecoration: 'none',

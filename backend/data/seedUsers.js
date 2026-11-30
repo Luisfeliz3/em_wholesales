@@ -118,7 +118,7 @@ const seedUsers = async () => {
     console.log('Existing users deleted');
 
     // Create new users
-    const createdUsers = await User.insertMany(users);
+    const createdUsers = await User.create(users);
     console.log('Users seeded successfully:');
     
     createdUsers.forEach(user => {

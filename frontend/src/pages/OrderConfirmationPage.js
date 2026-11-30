@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Container,
   Paper,
@@ -21,7 +21,7 @@ import {
 } from '@mui/material';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { getOrderDetails, resetOrderState } from '../store/slices/orderSlice';
+import API from '../utils/api';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import LocalShippingIcon from '@mui/icons-material/LocalShipping';
 import PaymentIcon from '@mui/icons-material/Payment';
@@ -30,7 +30,6 @@ import ShoppingBagIcon from '@mui/icons-material/ShoppingBag';
 import PrintIcon from '@mui/icons-material/Print';
 import no_image_avl from "../images/no_images.jpeg";
 
-import { confirmPayment } from '../store/slices/stripeSlice';
 import { clearCartLocal } from '../store/slices/cartSlice';
 
 const OrderConfirmationPage = () => {
@@ -40,34 +39,68 @@ const OrderConfirmationPage = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   
-  const { order, loading, error } = useSelector((state) => state.order);
+  const [order, setOrder] = useState(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const { userInfo } = useSelector((state) => state.auth);
+  const loading = order?._id !== id && !error;
 
   useEffect(() => {
     if (!userInfo) {
-      navigate('/login');
+      navigate(`/login?redirect=/orderconfirmation/${id}`, { replace: true });
       return;
     }
-    
-    let active = true;
+
+    const controller = new AbortController();
+    let timer;
+    let checks = 0;
+    const config = { signal: controller.signal };
+
     async function refreshOrder() {
-      if (intentId) {
-        const result = await dispatch(confirmPayment({ orderId: id, paymentIntentId: intentId }));
-        if (!active) return;
-        const pending = JSON.parse(sessionStorage.getItem('pendingCheckout'));
-        if (result.payload?.data?.isPaid && pending?.checkoutId === id) {
-          sessionStorage.removeItem('pendingCheckout');
-          dispatch(clearCartLocal());
+      let current;
+      try {
+        const { data } = await API.get(`/orders/${id}`, config);
+        current = data.data;
+
+        if (intentId && !current.isPaid && current.inventoryStatus !== 'released') {
+          const response = await API.post('/stripe/confirm-payment', {
+            orderId: id,
+            paymentIntentId: intentId,
+          }, config).catch(() => null);
+          if (response?.data?.data?.isPaid || response?.data?.data?.inventoryStatus === 'released') {
+            // Reload the order so the receipt uses the populated order details.
+            current = (await API.get(`/orders/${id}`, config)).data.data;
+          }
         }
+
+        if (controller.signal.aborted) return;
+        setOrder(current);
+        setError('');
+        if (current.isPaid || current.inventoryStatus === 'released') {
+          const pending = JSON.parse(sessionStorage.getItem('pendingCheckout'));
+          if (pending?.checkoutId === id) {
+            sessionStorage.removeItem('pendingCheckout');
+            if (current.isPaid) dispatch(clearCartLocal());
+          }
+          return;
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setError(err.response?.data?.message || 'Could not load your order. Please try again.');
       }
-      if (active) dispatch(getOrderDetails(id));
+
+      if (checks++ < 9 && (current || intentId)) {
+        timer = setTimeout(refreshOrder, 4000);
+      }
     }
+
+    setError('');
     refreshOrder();
     return () => {
-      active = false;
-      dispatch(resetOrderState());
+      controller.abort();
+      clearTimeout(timer);
     };
-  }, [dispatch, id, intentId, userInfo, navigate]);
+  }, [attempt, dispatch, id, intentId, userInfo, navigate]);
 
   const handlePrint = () => {
     window.print();
@@ -90,8 +123,8 @@ const OrderConfirmationPage = () => {
         <Alert 
           severity="error" 
           action={
-            <Button color="inherit" size="small" onClick={() => navigate('/orders')}>
-              View My Orders
+            <Button color="inherit" size="small" onClick={() => setAttempt(value => value + 1)}>
+              Try Again
             </Button>
           }
         >
@@ -119,12 +152,12 @@ const OrderConfirmationPage = () => {
   }
 
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
+    <Container className="order-receipt" maxWidth="lg" sx={{ py: 4 }}>
       {/* Success Header */}
       <Paper sx={{ p: 4, mb: 4, textAlign: 'center', bgcolor: '#f0fdf4' }}>
-        <CheckCircleIcon sx={{ fontSize: 64, color: '#22c55e', mb: 2 }} />
+        {order.isPaid && <CheckCircleIcon sx={{ fontSize: 64, color: '#22c55e', mb: 2 }} />}
         <Typography variant="h4" gutterBottom color="success.main">
-          {order.isPaid ? 'Thank you for your order!' : 'Order status'}
+          {order.isPaid ? 'Order complete' : 'Order status'}
         </Typography>
         <Typography variant="h6" color="text.secondary" gutterBottom>
           {order.isPaid ? 'Your payment was received.' : order.inventoryStatus === 'released' ? 'Payment was canceled.' : 'Payment is awaiting confirmation.'}
@@ -133,7 +166,9 @@ const OrderConfirmationPage = () => {
           Order #{order._id?.slice(-8)}
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          Placed on {new Date(order.createdAt).toLocaleString()}
+          {order.isPaid && order.paidAt
+            ? `Paid on ${new Date(order.paidAt).toLocaleString()}`
+            : `Placed on ${new Date(order.createdAt).toLocaleString()}`}
         </Typography>
         <Box sx={{ mt: 3, display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
           <Button 
@@ -150,16 +185,25 @@ const OrderConfirmationPage = () => {
           >
             View All Orders
           </Button>
-          <Button 
-            variant="outlined" 
-            onClick={handlePrint}
-            startIcon={<PrintIcon />}
-          >
-            Print Receipt
-          </Button>
+          {order.isPaid ? (
+            <Button variant="outlined" onClick={handlePrint} startIcon={<PrintIcon />}>
+              Print Receipt
+            </Button>
+          ) : order.inventoryStatus === 'released' ? (
+            <Button variant="outlined" onClick={() => navigate('/cart')}>Return to Cart</Button>
+          ) : (
+            <Button variant="outlined" onClick={() => setAttempt(value => value + 1)}>
+              Check Payment Status
+            </Button>
+          )}
         </Box>
       </Paper>
 
+      {order.isPaid && (
+        <Typography component="h2" variant="h5" gutterBottom>
+          Receipt
+        </Typography>
+      )}
       <Grid container spacing={3}>
         {/* Order Status Cards */}
         <Grid item xs={12} md={4}>
@@ -407,20 +451,20 @@ const OrderConfirmationPage = () => {
       </Grid>
 
       {/* Print Styles */}
-      <style jsx global>{`
+      <style>{`
         @media print {
-          .MuiContainer-root {
+          .order-receipt {
             padding: 0;
             margin: 0;
             max-width: 100%;
           }
-          .MuiButton-root {
+          header, .order-receipt .MuiButton-root {
             display: none;
           }
-          .MuiAlert-root {
+          .order-receipt .MuiAlert-root {
             display: none;
           }
-          .MuiPaper-root {
+          .order-receipt .MuiPaper-root {
             box-shadow: none;
             border: 1px solid #ddd;
           }

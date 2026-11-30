@@ -22,7 +22,7 @@
 .env.development.local
 .env.test.local
 .env.production.local
-
+client_sec.json
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -32,3 +32,5 @@ yarn-error.log*
 /frontend/.env
 
 /backend/config/keys/bamboo-zephyr-253515-59c90281f68d.json
+# Local deployment notes containing credentials
+/render vars.rtf

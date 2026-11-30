@@ -17,7 +17,6 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { createOrder } from '../store/slices/orderSlice';
-import { clearCartLocal } from '../store/slices/cartSlice';
 import StripePayment from '../components/Payments/StripePayment';
 import no_img_avl from "../images/no_images.jpeg";
 
@@ -47,11 +46,9 @@ const PlaceOrderPage = () => {
     else if (!shippingAddress?.street) navigate('/shipping');
   }, [userInfo, shippingAddress, navigate]);
 
-  function handlePaymentSuccess(paidOrder) {
-    setShowStripePayment(false);
-    sessionStorage.removeItem(checkoutStorageKey);
-    dispatch(clearCartLocal());
-    navigate(`/orderconfirmation/${paidOrder._id}`, { replace: true });
+  function openConfirmation(orderId, intentId) {
+    const query = intentId ? `?payment_intent=${encodeURIComponent(intentId)}` : '';
+    navigate(`/orderconfirmation/${orderId}${query}`, { replace: true });
   }
 
   function handlePaymentCanceled(message) {
@@ -76,7 +73,7 @@ const PlaceOrderPage = () => {
         checkoutId, orderItems, shippingAddress, paymentMethod: 'Credit Card',
       })).unwrap();
       if (data.isPaid) {
-        handlePaymentSuccess(data);
+        openConfirmation(data._id);
       } else if (data.inventoryStatus === 'released') {
         handlePaymentCanceled('This payment was canceled. Review your cart before trying again.');
       } else {
@@ -290,7 +287,7 @@ const PlaceOrderPage = () => {
 
       {showStripePayment && (
         <StripePayment order={createdOrder} onClose={() => setShowStripePayment(false)}
-          onSuccess={handlePaymentSuccess} onCanceled={handlePaymentCanceled} />
+          onSuccess={intentId => openConfirmation(createdOrder._id, intentId)} onCanceled={handlePaymentCanceled} />
       )}
     </Container>
   );

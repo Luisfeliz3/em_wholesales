@@ -7,13 +7,16 @@ import {
   Typography,
   Box,
   Alert,
-  Divider,
   CircularProgress,
 } from '@mui/material';
-import { Google, Visibility, VisibilityOff } from '@mui/icons-material';
+import { Visibility, VisibilityOff } from '@mui/icons-material';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { login, clearError } from '../store/slices/authSlice';
+
+import authRedirect from '../utils/authRedirect';
+
+import GoogleSignIn from '../components/Auth/GoogleSignIn';
 
 const LoginPage = () => {
   const [formData, setFormData] = useState({
@@ -28,11 +31,11 @@ const LoginPage = () => {
 
   const { loading, error, userInfo } = useSelector((state) => state.auth);
 
-  const redirect = location.search ? location.search.split('=')[1] : '/';
+  const redirect = authRedirect(location.search);
 
   useEffect(() => {
     if (userInfo) {
-      navigate(redirect);
+      navigate(redirect, { replace: true });
     }
   }, [userInfo, redirect, navigate]);
 
@@ -49,14 +52,7 @@ const LoginPage = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-     console.log("<<<<<*****>>>>>>>")
-    console.log('Login form submitted:', formData);
     dispatch(login(formData));
-  };
-
-  const handleGoogleLogin = () => {
-    // For now, just show a message
-    alert('Google login will be implemented later');
   };
 
   const handleClickShowPassword = () => {
@@ -151,24 +147,13 @@ const LoginPage = () => {
             </Button>
           </Box>
 
-          <Divider sx={{ my: 2 }}>OR</Divider>
-
-          <Button
-            fullWidth
-            variant="outlined"
-            startIcon={<Google />}
-            onClick={handleGoogleLogin}
-            sx={{ mb: 2 }}
-            disabled={loading}
-          >
-            Sign in with Google
-          </Button>
+          <GoogleSignIn disabled={loading} />
 
           <Box sx={{ textAlign: 'center', mt: 2 }}>
             <Typography variant="body2" sx={{ mb: 1 }}>
               Don't have an account?{' '}
               <Link
-                to={redirect ? `/register?redirect=${redirect}` : '/register'}
+                to={redirect ? `/register?redirect=${encodeURIComponent(redirect)}` : '/register'}
                 style={{ 
                   color: '#FF6B35', 
                   textDecoration: 'none',

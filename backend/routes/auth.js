@@ -1,6 +1,8 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { randomBytes } = require('node:crypto');
+const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const router = express.Router();
 
@@ -92,6 +94,60 @@ router.post('/login', async (req, res) => {
       success: false,
       message: 'Server error during login'
     });
+  }
+});
+
+const googleClient = new OAuth2Client();
+
+router.post('/google', async (req, res) => {
+  const audience = process.env.GOOGLE_CLIENT_ID;
+  const { credential } = req.body || {};
+  if (!audience) {
+    return res.status(503).json({ success: false, message: 'Google sign-in is not configured.' });
+  }
+  if (typeof credential !== 'string' || !credential || credential.length > 10000) {
+    return res.status(400).json({ success: false, message: 'A Google sign-in credential is required.' });
+  }
+
+  let identity;
+  try {
+    identity = (await googleClient.verifyIdToken({ idToken: credential, audience })).getPayload();
+  } catch {
+    return res.status(401).json({ success: false, message: 'Google sign-in could not be verified. Please try again.' });
+  }
+
+  if (!identity?.sub || !identity.email || identity.email_verified !== true) {
+    return res.status(401).json({ success: false, message: 'Use a Google account with a verified email address.' });
+  }
+
+  const email = identity.email.trim().toLowerCase();
+  try {
+    let user = await User.findOne({ googleSubject: identity.sub });
+    if (!user) {
+      if (await User.exists({ email })) {
+        return res.status(409).json({ success: false, message: 'This email already has an account. Sign in with your existing password.' });
+      }
+      try {
+        user = await User.create({
+          googleSubject: identity.sub,
+          name: identity.name?.trim() || email,
+          email,
+          password: randomBytes(32).toString('hex'),
+        });
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        user = await User.findOne({ googleSubject: identity.sub });
+        if (!user) {
+          return res.status(409).json({ success: false, message: 'This email already has an account. Sign in with your existing password.' });
+        }
+      }
+    }
+    res.json({
+      success: true,
+      data: { _id: user._id, name: user.name, email: user.email, isAdmin: user.isAdmin, token: generateToken(user._id) },
+    });
+  } catch {
+    res.status(500).json({ success: false, message: 'Could not sign in with Google. Please try again.' });
   }
 });
 

@@ -19,6 +19,7 @@ const userSchema = new mongoose.Schema({
     required: true,
     minlength: 6
   },
+  googleSubject: { type: String, unique: true, sparse: true },
   isAdmin: {
     type: Boolean,
     default: false
@@ -143,9 +144,7 @@ const userSchema = new mongoose.Schema({
 
 // Hash password before saving
 userSchema.pre('save', async function(next) {
-  if (!this.isModified('password')) {
-    next();
-  }
+  if (!this.isModified('password')) return next();
 
   try {
     const salt = await bcrypt.genSalt(10);

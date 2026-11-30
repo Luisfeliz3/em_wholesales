@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import {
   Container,
   Typography,
@@ -107,7 +107,7 @@ const OrderTimeline = ({ order }) => {
 
 // Order Item Row Component
 const OrderItemRow = ({ item }) => {
-  const [open, setOpen] = useState(false);
+  const productId = typeof item.product === "string" ? item.product : item.product?._id;
 
   return (
     <>
@@ -131,9 +131,11 @@ const OrderItemRow = ({ item }) => {
               <Typography variant="subtitle1" fontWeight="medium">
                 {item.name}
               </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Product ID: {item.product}
-              </Typography>
+              {productId && (
+                <Typography variant="body2" color="text.secondary">
+                  Product ID: {productId}
+                </Typography>
+              )}
               {item.size && item.size !== 'N/A' && (
                 <Typography variant="body2" color="text.secondary">
                   Size: {item.size}
@@ -216,7 +218,7 @@ const OrderDetailsPage = () => {
     );
   }
 
-  if (!order) {
+  if (!order || order._id !== id) {
     return (
       <Container maxWidth="lg" sx={{ py: 4 }}>
         <Alert severity="warning">
@@ -249,6 +251,11 @@ const OrderDetailsPage = () => {
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', gap: 2, mt: { xs: 2, sm: 0 } }}>
+          {order.isPaid && (
+            <Button variant="outlined" component={Link} to={`/orderconfirmation/${order._id}`}>
+              View Receipt
+            </Button>
+          )}
           <Button
             variant="outlined"
             startIcon={<Print />}

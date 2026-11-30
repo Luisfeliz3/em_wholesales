@@ -41,16 +41,12 @@ function PaymentForm({ order, clientSecret, cards, onClose, onSuccess, onCancele
       }
 
       if (!intent) throw new Error('Stripe did not return a payment status. Please try again.');
-      const { data } = await API.post('/stripe/confirm-payment', {
-        orderId: order._id,
-        paymentIntentId: intent.id,
-      });
-      if (data.data.isPaid) {
-        onSuccess(data.data);
-      } else if (data.data.inventoryStatus === 'released') {
+      if (['requires_capture', 'processing', 'succeeded'].includes(intent.status)) {
+        onSuccess(intent.id);
+      } else if (intent.status === 'canceled') {
         onCanceled('This payment was canceled. Review your cart before trying again.');
       } else {
-        setError('Payment is still processing. Check again in a moment.');
+        setError('Payment was not authorized. Check your payment details and try again.');
       }
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Could not verify payment.');

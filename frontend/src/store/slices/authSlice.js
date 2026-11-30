@@ -1,4 +1,4 @@
-import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
+import { createSlice, createAsyncThunk, isAnyOf } from "@reduxjs/toolkit";
 import API from "../../utils/api";
 
 // Get user info from localStorage
@@ -40,6 +40,19 @@ export const login = createAsyncThunk(
       }
 
       return rejectWithValue(errorMessage);
+    }
+  },
+);
+
+export const googleLogin = createAsyncThunk(
+  "auth/googleLogin",
+  async (credential, { rejectWithValue }) => {
+    try {
+      const { data } = await API.post("/auth/google", { credential });
+      if (data?.success && data.data?.token) return data.data;
+      return rejectWithValue("Google sign-in returned an unexpected response.");
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || "Could not sign in with Google. Please try again.");
     }
   },
 );
@@ -98,34 +111,18 @@ const authSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      // Login cases
-      .addCase(login.pending, (state) => {
+      .addMatcher(isAnyOf(login.pending, register.pending, googleLogin.pending), state => {
         state.loading = true;
         state.error = null;
       })
-      .addCase(login.fulfilled, (state, action) => {
+      .addMatcher(isAnyOf(login.fulfilled, register.fulfilled, googleLogin.fulfilled), (state, action) => {
         state.loading = false;
         state.userInfo = action.payload;
         localStorage.setItem("token", action.payload.token);
         localStorage.setItem("userToken", action.payload.token);
         localStorage.setItem("userInfo", JSON.stringify(action.payload));
       })
-
-      .addCase(login.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      })
-      // Register cases
-      .addCase(register.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(register.fulfilled, (state, action) => {
-        state.loading = false;
-        state.userInfo = action.payload;
-        localStorage.setItem("userInfo", JSON.stringify(action.payload));
-      })
-      .addCase(register.rejected, (state, action) => {
+      .addMatcher(isAnyOf(login.rejected, register.rejected, googleLogin.rejected), (state, action) => {
         state.loading = false;
         state.error = action.payload;
       });
