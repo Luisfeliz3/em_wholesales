@@ -20,21 +20,13 @@ export const login = createAsyncThunk(
         email: email.toLowerCase().trim(),
         password,
       });
-      const { token, user } = data.data;
-      localStorage.setItem("token", token);
-      localStorage.setItem("userToken", token);
-      localStorage.setItem("userInfo", JSON.stringify({ ...user, token }));
-
-      console.log("✅ Login successful:", data);
-
-      if (data.success) {
-        return data.data;
-      } else {
-        return rejectWithValue(data.message || "Login failed");
+      const session = data?.data;
+      if (!data?.success || typeof session?.token !== "string" || !session.token) {
+        return rejectWithValue(data?.message || "The sign-in service returned an unexpected response. Please try again.");
       }
-    } catch (error) {
-      console.error("❌ Login error:", error);
 
+      return session;
+    } catch (error) {
       // Handle different error types
       let errorMessage = "Login failed. Please try again.";
 
@@ -65,16 +57,12 @@ export const register = createAsyncThunk(
         password,
       });
 
-      console.log("✅ Registration successful:", data);
-
       if (data.success) {
         return data.data;
       } else {
         return rejectWithValue(data.message || "Registration failed");
       }
     } catch (error) {
-      console.error("❌ Registration error:", error);
-
       let errorMessage = "Registration failed. Please try again.";
 
       if (error.code === "ERR_NETWORK") {
@@ -97,6 +85,8 @@ const authSlice = createSlice({
   reducers: {
     logout: (state) => {
       localStorage.removeItem("userInfo");
+      localStorage.removeItem("token");
+      localStorage.removeItem("userToken");
       state.userInfo = null;
       state.loading = false;
       state.error = null;
@@ -116,6 +106,8 @@ const authSlice = createSlice({
       .addCase(login.fulfilled, (state, action) => {
         state.loading = false;
         state.userInfo = action.payload;
+        localStorage.setItem("token", action.payload.token);
+        localStorage.setItem("userToken", action.payload.token);
         localStorage.setItem("userInfo", JSON.stringify(action.payload));
       })
 

@@ -17,8 +17,6 @@ const generateToken = (id) => {
 // @access  Public
 router.post('/register', async (req, res) => {
   try {
-    console.log('Registration attempt:', req.body);
-    
     const { name, email, password } = req.body;
 
     // Check if user already exists
@@ -64,26 +62,13 @@ router.post('/register', async (req, res) => {
 // @access  Public
 router.post('/login', async (req, res) => {
   try {
-    console.log('Login attempt:', req.body);
-    
     const { email, password } = req.body;
-
-    // Check for user
-    const user = await User.findOne({ email });
-      
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password'
-      });
+    if (typeof email !== 'string' || typeof password !== 'string' || !password) {
+      return res.status(400).json({ success: false, message: 'Enter your email and password' });
     }
 
-    // Check password
-    
-    const isPasswordMatch = await user.matchPassword(password);
- 
-    if (user && password) {
-        
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
+    if (user && await user.matchPassword(password)) {
       res.json({
         success: true,
         data: {
