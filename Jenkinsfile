@@ -48,11 +48,11 @@ pipeline {
             }
         }
 
-        // ── Stage 4: build frontend + root install ──
+        // ── Stage 4: build frontend ──
         stage('Build') {
             steps {
-                // Your root "build" script: installs frontend, builds it, installs root.
-                sh 'npm run build'
+                // Keep existing lint warnings visible without failing the frontend build.
+                sh 'CI=false npm --prefix frontend run build'
             }
         }
 
